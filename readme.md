@@ -1,28 +1,36 @@
 <div align="center">
   <img src="https://www.nvaccess.org/files/nvda/documentation/userGuide/images/nvda.ico" alt="NVDA Logo" width="120">
+  
   # ClipHistory
 
-  Never lose what you copied — a fully accessible clipboard history manager for NVDA.
-  
-  This add-on is adapted from Chai Chaimee's ClipHistory and is still in the process of development, with the goal being to incorporate it as one feature of a larger add-on coming soon.
+<br>
 
+Never lose what you copied — a fully accessible clipboard history manager for NVDA.
+  
 **author:** Neill Hadder with code adapted from chai chaimee<br>
 **url:** [https://github.com/adlevision/ClipHistory](https://github.com/adlevision/ClipHistory)
 </div>
-
 
 ## Introduction
 
 ClipHistory automatically saves text copied to the clipboard into persistent storage. A dialog allows entries to be searched, pinned, named, edited, deleted, and reordered. It's more than your clipboard; capture any text content you want to save without the need to paste it into a document.
 
 Hot Keys:
-NVDA+h opens the clipboard history dialog.
 
-Shift+Control+V loads the next history entry without opening the history dialog. A double-tap loads the prior entry.
+ - NVDA+h opens the clipboard history dialog.
+ - Shift+Control+V loads the next history entry without opening the history dialog. A double-tap loads the prior entry.
 
-Within the history dialog, focus is immediately placed in the history list. Press enter to paste an entry. A context menu provides list management features. Hotkeys listed in the context menu are active any time focus is in the list. Tabbing/shift-tabbing away from the list focus on the search field and a button to reset the incremental load option back to the first entry.
 
-## The underlying machinery
+Feedback for most actions is provided through sound effects. Sound files come from various 30+ year-old operating system sounds.
+
+## The Clipboard History Dialog
+
+- Focus immediately lands in the history list. Press enter to paste an entry.
+-  A context menu provides the option to place entries on the clipboard without pasting, as well as additional list management features.
+- Hotkeys listed in the context menu are active any time focus is in the list.
+- Other dialog controls include a search field and a button that resets the incremental load feature back to the top entry.
+
+## Chai Chaimee's underlying machinery
 
 ClipHistory registers a hidden, invisible listener window with Windows itself, so it is notified the instant the system clipboard changes — there is no need to poll or check repeatedly. Each time new content is copied:
 
@@ -38,3 +46,9 @@ The clipboard history is stored as a JSON file in your NVDA configuration folder
 Saving is debounced: rather than writing to disk on every single change, ClipHistory waits briefly and bundles changes together, writing to a temporary file first and then swapping it into place. This protects your history file from becoming corrupted if NVDA is closed unexpectedly. On shutdown, ClipHistory always performs one final, immediate save so the very latest item is never lost.
 
 The history holds up to 500 items. Once that limit is exceeded, ClipHistory automatically removes the oldest non-pinned items to make room for new ones — pinned items are always protected from this automatic cleanup.
+
+## Limitations
+
+Some actions that produce sound effects are not accompanied by Braille messages. Also, there is no localization to languages other than English.
+
+No further development is planned for this fork, because my version of ClipHistory will be incorporated into a larger add-on (hence, the odd name of the folder where its settings are stored).
