@@ -6,9 +6,7 @@ import logging
 import hashlib
 import re
 import html as html_lib
-import addonHandler
 
-addonHandler.initTranslation()
 log = logging.getLogger(__name__)
 
 user32 = ctypes.windll.user32

@@ -1,17 +1,6 @@
 [tool.ruff]
 line-length = 110
 
-builtins = [
-	# translation lookup
-	"_",
-	# translation lookup
-	"ngettext",
-	# translation lookup
-	"pgettext",
-	# translation lookup
-	"npgettext",
-]
-
 include = [
 	"*.py",
 	"sconstruct",

@@ -3,32 +3,21 @@
 
 from site_scons.site_tools.NVDATool.typings import AddonInfo, BrailleTables, SymbolDictionaries
 
-# Since some strings in `addon_info` are translatable,
-# we need to include them in the .po files.
-# Gettext recognizes only strings given as parameters to the `_` function.
-# To avoid initializing translations in this module we simply import a "fake" `_` function
-# which returns whatever is given to it as an argument.
-from site_scons.site_tools.NVDATool.utils import _
-
-
 # Add-on information variables
 addon_info = AddonInfo(
 	# add-on Name/identifier, internal for NVDA
 	addon_name="addonTemplate",
 	# Add-on summary/title, usually the user visible name of the add-on
-	# Translators: Summary/title for this add-on
 	# to be shown on installation and add-on information found in add-on store
-	addon_summary=_("Add-on user visible name"),
+	addon_summary="Add-on user visible name",
 	# Add-on description
-	# Translators: Long description to be shown for this add-on on add-on information from add-on store
-	addon_description=_("""Description for the add-on.
-It can span multiple lines."""),
+	addon_description="""Description for the add-on.
+It can span multiple lines.""",
 	# version
 	addon_version="x.y",
 	# Brief changelog for this version
-	# Translators: what's new content for the add-on version to be shown in the add-on store
-	addon_changelog=_("""Changelog for the add-on version.
-It can span multiple lines."""),
+	addon_changelog="""Changelog for the add-on version.
+It can span multiple lines.""",
 	# Author(s)
 	addon_author="name <name@domain.com>",
 	# URL for the add-on documentation support
@@ -61,20 +50,12 @@ It can span multiple lines."""),
 # https://scons.org/doc/production/HTML/scons-user/apd.html
 pythonSources: list[str] = []
 
-# Files that contain strings for translation. Usually your python sources
-i18nSources: list[str] = pythonSources + ["buildVars.py"]
 
 # Files that will be ignored when building the nvda-addon file
 # Paths are relative to the addon directory, not to the root directory of your addon sources.
 # You can either list every file (using ""/") as a path separator,
 # or use glob expressions.
 excludedFiles: list[str] = []
-
-# Base language for the NVDA add-on
-# If your add-on is written in a language other than english, modify this variable.
-# For example, set baseLanguage to "es" if your add-on is primarily written in spanish.
-# You must also edit .gitignore file to specify base language files to be ignored.
-baseLanguage: str = "en"
 
 # Markdown extensions for add-on documentation
 # Most add-ons do not require additional Markdown extensions.
@@ -94,7 +75,7 @@ markdownExtensions: list[str] = []
 brailleTables: BrailleTables = {}
 
 # Custom speech symbol dictionaries
-# Symbol dictionary files reside in the locale folder, e.g. `locale\en`, and are named `symbols-<name>.dic`.
+# Symbol dictionary files use the `symbols-<name>.dic` naming convention.
 # If your add-on includes custom speech symbol dictionaries (most will not), fill out this dictionary.
 # Each key is the name of the dictionary,
 # with keys inside recording the following attributes:

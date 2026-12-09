@@ -1,5 +1,4 @@
 
-import gettext
 from pathlib import Path
 
 import markdown
@@ -12,7 +11,6 @@ def md2html(
 		source: str | Path,
 		dest: str | Path,
 		*,
-		moFile: str | Path|None,
 		mdExtensions: list[str],
 		addon_info: AddonInfo
 	):
@@ -20,19 +18,10 @@ def md2html(
 		source = Path(source)
 	if isinstance(dest, str):
 		dest = Path(dest)
-	if isinstance(moFile, str):
-		moFile = Path(moFile)
-
-	try:
-		with moFile.open("rb") as f:
-			_ = gettext.GNUTranslations(f).gettext
-	except Exception:
-		summary = addon_info["addon_summary"]
-	else:
-		summary = _(addon_info["addon_summary"])
+	summary = addon_info["addon_summary"]
 	version = addon_info["addon_version"]
 	title = f"{summary} {version}"
-	lang = source.parent.name.replace("_", "-")
+	lang = "en"
 	headerDic = {
 		'[[!meta title="': "# ",
 		'"]]': " #",

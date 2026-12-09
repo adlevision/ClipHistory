@@ -5,7 +5,6 @@ Builders:
 
 - NVDAAddon: Creates a .nvda-addon zip file. Requires the `excludePatterns` environment variable.
 - NVDAManifest: Creates the manifest.ini file.
-- NVDATranslatedManifest: Creates the manifest.ini file with only translated information.
 - md2html: Build HTML from Markdown
 
 The following environment variables are required to create the manifest:
@@ -16,7 +15,6 @@ The following environment variables are required to create the manifest:
 
 The following environment variables are required to build the HTML:
 
-- moFile: str | pathlib.Path | None
 - mdExtensions: list[str]
 - addon_info: .typings.AddonInfo
 
@@ -25,7 +23,7 @@ The following environment variables are required to build the HTML:
 from SCons.Script import Environment, Builder
 
 from .addon import createAddonBundleFromPath
-from .manifests import generateManifest, generateTranslatedManifest
+from .manifests import generateManifest
 from .docs import md2html
 
 
@@ -64,23 +62,6 @@ def generate(env: Environment):
 		src_siffix=".ini.tpl"
 	)
 
-	translatedManifestAction = env.Action(
-		lambda target, source, env: generateTranslatedManifest(
-			source[1].abspath,
-			target[0].abspath,
-			mo=source[0].abspath,
-			addon_info=env["addon_info"],
-			brailleTables=env["brailleTables"],
-			symbolDictionaries=env["symbolDictionaries"],
-		) and None,
-		lambda target, source, env: f"Generating translated manifest {target[0]}",
-	)
-
-	env["BUILDERS"]["NVDATranslatedManifest"] = Builder(
-		action=translatedManifestAction,
-		suffix=".ini",
-		src_siffix=".ini.tpl"
-	)
 
 	env.SetDefault(mdExtensions = {})
 
@@ -88,7 +69,6 @@ def generate(env: Environment):
 		lambda target, source, env: md2html(
 			source[0].path,
 			target[0].path,
-			moFile=env["moFile"].path if env["moFile"] else None,
 			mdExtensions=env["mdExtensions"],
 			addon_info=env["addon_info"],
 		) and None,

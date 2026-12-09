@@ -7,23 +7,19 @@ import ui
 import api
 import core
 import gui
-import addonHandler
 import globalVars
 import logging
 import time
 import ctypes
 import threading
-import shutil
 import speech
 import nvwave
 
-addonHandler.initTranslation()
 from . import clipboard_utils
 log = logging.getLogger(__name__)
 
 MAX_HISTORY_ITEMS = 500
 SAVE_DEBOUNCE_MS = 500
-COMPARE_CHUNK_BYTES = 64 * 1024
 SEARCH_FILTER_DELAY_MS = 120
 SEARCH_COUNT_DELAY_MS = 600
 
@@ -37,92 +33,23 @@ def format_item_display_text(item):
 	return display_text
 
 
-def _files_identical(first_path, second_path):
-	if os.path.getsize(first_path) != os.path.getsize(second_path):
-		return False
-	with open(first_path, "rb") as first, open(second_path, "rb") as second:
-		while True:
-			first_chunk = first.read(COMPARE_CHUNK_BYTES)
-			if first_chunk != second.read(COMPARE_CHUNK_BYTES):
-				return False
-			if not first_chunk:
-				return True
-
-
 class ClipHistoryManager:
 	_is_saving = False
 	_save_timer = None
 
 	def __init__(self):
 		self.data_path = self._get_data_path()
-		self.settings_path = os.path.join(self._get_addon_dir(), "settings.json")
-		self.incremental_action = "load"
-		self._load_settings()
 		self.items = []
 		self._items_lock = threading.RLock()
 		self._load_async()
 
 	def _get_addon_dir(self):
-		return os.path.join(globalVars.appArgs.configPath, "ChaiChaimee", "ClipHistory")
+		return os.path.join(globalVars.appArgs.configPath, "JotPlus")
 
 	def _get_data_path(self):
 		addon_dir = self._get_addon_dir()
 		os.makedirs(addon_dir, exist_ok=True)
-		data_path = os.path.join(addon_dir, "ClipHistory.json")
-		self._migrate_legacy_history(data_path)
-		return data_path
-
-	def _load_settings(self):
-		try:
-			with open(self.settings_path, "r", encoding="utf-8") as settings_file:
-				settings = json.load(settings_file)
-			if isinstance(settings, dict) and settings.get("incrementalAction") in ("load", "paste"):
-				self.incremental_action = settings["incrementalAction"]
-		except FileNotFoundError:
-			pass
-		except (OSError, ValueError) as e:
-			log.warning("Failed to load settings: %s", e)
-
-	def set_incremental_action(self, value):
-		if value not in ("load", "paste"):
-			return
-		self.incremental_action = value
-		temp_path = f"{self.settings_path}.tmp"
-		try:
-			with open(temp_path, "w", encoding="utf-8") as settings_file:
-				json.dump({"incrementalAction": value}, settings_file, indent=2)
-				settings_file.flush()
-				os.fsync(settings_file.fileno())
-			os.replace(temp_path, self.settings_path)
-		except OSError as e:
-			log.error("Failed to save settings: %s", e)
-
-	def _migrate_legacy_history(self, data_path):
-		legacy_path = os.path.join(os.path.dirname(self._get_addon_dir()), "ClipHistory.json")
-		if not os.path.isfile(legacy_path):
-			return
-		temp_path = f"{data_path}.migrate.tmp"
-		try:
-			if os.path.exists(data_path):
-				if _files_identical(legacy_path, data_path):
-					os.remove(legacy_path)
-					log.info("Legacy history file matched the new one and was removed")
-				else:
-					log.warning("Legacy history file differs from the new one; both kept")
-				return
-			shutil.copyfile(legacy_path, temp_path)
-			if not _files_identical(legacy_path, temp_path):
-				raise OSError("copy verification failed")
-			os.replace(temp_path, data_path)
-			os.remove(legacy_path)
-			log.info(f"Moved history from {legacy_path} to {data_path}")
-		except OSError as e:
-			log.error(f"History migration failed, legacy file kept: {e}")
-			if os.path.exists(temp_path):
-				try:
-					os.remove(temp_path)
-				except OSError:
-					log.warning("Could not remove temporary migration file")
+		return os.path.join(addon_dir, "ClipHistory.json")
 
 	def _load_async(self):
 		def _do_load():
@@ -309,7 +236,7 @@ class EditTextDialog(wx.Dialog):
 		self.display_name_ctrl = None
 		# Fixed: If pinned, always show the display name field.
 		if self.is_pinned:
-			display_label = wx.StaticText(panel, label=_("Display name (optional):"))
+			display_label = wx.StaticText(panel, label="Display name (optional):")
 			sizer.Add(display_label, 0, wx.ALL | wx.ALIGN_LEFT, 5)
 			self.display_name_ctrl = wx.TextCtrl(panel)
 			# If you have the original name to be displayed in the box
@@ -317,7 +244,7 @@ class EditTextDialog(wx.Dialog):
 				self.display_name_ctrl.SetValue(self.current_display_name)
 			sizer.Add(self.display_name_ctrl, 0, wx.EXPAND | wx.ALL, 5)
 
-		text_label = wx.StaticText(panel, label=_("Text content:"))
+		text_label = wx.StaticText(panel, label="Text content:")
 		sizer.Add(text_label, 0, wx.ALL | wx.ALIGN_LEFT, 5)
 
 		self.text_ctrl = wx.TextCtrl(panel, value=self.initial_text,
@@ -326,8 +253,8 @@ class EditTextDialog(wx.Dialog):
 		sizer.Add(self.text_ctrl, 1, wx.EXPAND | wx.ALL, 5)
 
 		btn_sizer = wx.BoxSizer(wx.HORIZONTAL)
-		ok_btn = wx.Button(panel, wx.ID_OK, label=_("&OK"))
-		cancel_btn = wx.Button(panel, wx.ID_CANCEL, label=_("&Cancel"))
+		ok_btn = wx.Button(panel, wx.ID_OK, label="&OK")
+		cancel_btn = wx.Button(panel, wx.ID_CANCEL, label="&Cancel")
 		btn_sizer.Add(ok_btn, 0, wx.ALL, 5)
 		btn_sizer.Add(cancel_btn, 0, wx.ALL, 5)
 		sizer.Add(btn_sizer, 0, wx.ALIGN_RIGHT | wx.ALL, 5)
@@ -357,7 +284,7 @@ class EditTextDialog(wx.Dialog):
 
 class ClipHistoryDialog(wx.Dialog):
 	def __init__(self, parent, manager, plugin):
-		super().__init__(parent, title=_("Clip History"), size=(600, 400),
+		super().__init__(parent, title="Clipboard History", size=(600, 400),
 						 style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER | wx.STAY_ON_TOP)
 		self.manager = manager
 		self.plugin = plugin
@@ -378,35 +305,21 @@ class ClipHistoryDialog(wx.Dialog):
 		panel = wx.Panel(self)
 		sizer = wx.BoxSizer(wx.VERTICAL)
 
-		search_label = wx.StaticText(panel, label=_("&Search:"))
-		sizer.Add(search_label, 0, wx.LEFT | wx.RIGHT | wx.TOP, 5)
+		search_row = wx.BoxSizer(wx.HORIZONTAL)
+		search_label = wx.StaticText(panel, label="&Search:")
+		search_row.Add(search_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 5)
 		self.search_ctrl = wx.TextCtrl(panel, style=wx.TE_PROCESS_ENTER)
 		self.search_ctrl.Bind(wx.EVT_TEXT, self.on_search_text)
 		self.search_ctrl.Bind(wx.EVT_TEXT_ENTER, self.on_search_enter)
-		sizer.Add(self.search_ctrl, 0, wx.EXPAND | wx.ALL, 5)
+		search_row.Add(self.search_ctrl, 1, wx.EXPAND | wx.ALL, 5)
+		self.reset_increment_btn = wx.Button(panel, label="&Reset Incremental Load")
+		self.reset_increment_btn.Bind(wx.EVT_BUTTON, self.on_reset_increment)
+		search_row.Add(self.reset_increment_btn, 0, wx.ALL, 5)
+		sizer.Add(search_row, 0, wx.EXPAND)
 
 		self.list_ctrl = wx.ListCtrl(panel, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
-		self.list_ctrl.InsertColumn(0, _("Text"), width=550)
+		self.list_ctrl.InsertColumn(0, "Text", width=550)
 		sizer.Add(self.list_ctrl, 1, wx.EXPAND | wx.ALL, 5)
-
-		btn_sizer = wx.BoxSizer(wx.HORIZONTAL)
-		self.paste_btn = wx.Button(panel, label=_("Paste"))
-		self.paste_btn.Bind(wx.EVT_BUTTON, self.on_paste)
-		
-		self.incremental_action_radio = wx.RadioBox(
-			panel,
-			label=_("Incremental clipboard action:"),
-			choices=[_("Place on clipboard"), _("Paste")],
-			style=wx.RA_SPECIFY_ROWS
-		)
-		self.incremental_action_radio.SetSelection(0 if self.manager.incremental_action == "load" else 1)
-		self.incremental_action_radio.Bind(wx.EVT_RADIOBOX, self.on_change_incremental_action)
-		sizer.Add(self.incremental_action_radio, 0, wx.EXPAND | wx.ALL, 5)
-
-		self.close_btn = wx.Button(panel, wx.ID_CANCEL, label=_("Close"))
-		btn_sizer.Add(self.paste_btn, 0, wx.ALL, 5)
-		btn_sizer.Add(self.close_btn, 0, wx.ALL, 5)
-		sizer.Add(btn_sizer, 0, wx.ALIGN_RIGHT | wx.ALL, 5)
 
 		panel.SetSizer(sizer)
 
@@ -483,10 +396,10 @@ class ClipHistoryDialog(wx.Dialog):
 
 	def _count_message(self, count):
 		if count == 0:
-			return _("No matches")
+			return "No matches"
 		if count == 1:
-			return _("1 match")
-		return _("{count} matches").format(count=count)
+			return "1 match"
+		return "{count} matches".format(count=count)
 
 	def _schedule_count_announcement(self, count):
 		if self._closing or not self._is_searching():
@@ -532,7 +445,7 @@ class ClipHistoryDialog(wx.Dialog):
 		self.update_list(keep_selection=False, announce_count=False)
 		if self.list_ctrl.GetItemCount() == 0:
 			self._last_announced_count = 0
-			ui.message(_("No matches"))
+			ui.message("No matches")
 			return
 		self.list_ctrl.SetFocus()
 
@@ -542,7 +455,7 @@ class ClipHistoryDialog(wx.Dialog):
 		self.search_ctrl.ChangeValue("")
 		self.update_list()
 		self.list_ctrl.SetFocus()
-		message = _("Pinned items only") if self._hide_unpinned_items else _("Full list")
+		message = "Pinned items only" if self._hide_unpinned_items else "Full list"
 		core.callLater(150, ui.message, message)
 
 	def on_show(self, event):
@@ -591,9 +504,8 @@ class ClipHistoryDialog(wx.Dialog):
 	def on_activate(self, event):
 		self.on_paste(event)
 
-	def on_change_incremental_action(self, event):
-		value = "load" if self.incremental_action_radio.GetSelection() == 0 else "paste"
-		self.manager.set_incremental_action(value)
+	def on_reset_increment(self, event):
+		self.plugin._reset_incremental_clipboard()
 
 	def on_paste(self, event):
 		loaded = self._put_selected_on_clipboard()
@@ -622,7 +534,7 @@ class ClipHistoryDialog(wx.Dialog):
 		if idx is not None:
 			self.manager.remove_item(idx)
 			self.update_list()
-			ui.message(_("Deleted"))
+			ui.message("Deleted")
 
 	def on_edit(self, event):
 		idx = self.get_selected_index()
@@ -633,7 +545,7 @@ class ClipHistoryDialog(wx.Dialog):
 		is_pinned = item.get("pinned", False)
 		# Retrieve the current display name (if any) and display it in the dialog
 		current_display_name = item.get("display_name") if is_pinned else None
-		dlg = EditTextDialog(self, _("Edit Item"), current_text, is_pinned, current_display_name)
+		dlg = EditTextDialog(self, "Edit Item", current_text, is_pinned, current_display_name)
 		# prePopup/postPopup must bracket ShowModal, otherwise EVT_CHAR_HOOK
 		# can silently fail to fire and the dialog looks open but does not
 		# respond to keyboard input, with no visual cue for a blind user.
@@ -645,7 +557,7 @@ class ClipHistoryDialog(wx.Dialog):
 		if result == wx.ID_OK and dlg.result_text is not None:
 			self.manager.edit_item(idx, dlg.result_text, dlg.result_display_name)
 			self.update_list()
-			ui.message(_("Item edited"))
+			ui.message("Item edited")
 		dlg.Destroy()
 
 	def on_pin(self, event):
@@ -657,7 +569,7 @@ class ClipHistoryDialog(wx.Dialog):
 		self.update_list()
 		wx.CallAfter(self._restore_selection, current_idx)
 		is_pinned = self.manager.items[current_idx].get("pinned", False)
-		ui.message(_("Pinned") if is_pinned else _("Unpinned"))
+		ui.message("Pinned" if is_pinned else "Unpinned")
 
 	def on_move_up(self, event):
 		idx = self.get_selected_index()
@@ -669,7 +581,7 @@ class ClipHistoryDialog(wx.Dialog):
 			self.list_ctrl.Focus(new_idx)
 			self.list_ctrl.EnsureVisible(new_idx)
 			above_item = self.list_ctrl.GetItemText(idx)
-			ui.message(_("Moved above {item}").format(item=above_item))
+			ui.message("Moved above {item}".format(item=above_item))
 
 	def on_move_down(self, event):
 		idx = self.get_selected_index()
@@ -681,7 +593,7 @@ class ClipHistoryDialog(wx.Dialog):
 			self.list_ctrl.Focus(new_idx)
 			self.list_ctrl.EnsureVisible(new_idx)
 			below_item = self.list_ctrl.GetItemText(idx)
-			ui.message(_("Moved below {item}").format(item=below_item))
+			ui.message("Moved below {item}".format(item=below_item))
 
 	def on_move_to_top(self, event):
 		idx = self.get_selected_index()
@@ -697,9 +609,9 @@ class ClipHistoryDialog(wx.Dialog):
 		self.manager.clear_non_pinned()
 		self.update_list()
 		if unpinned_count:
-			ui.message(_("Cleared {count} unpinned items").format(count=unpinned_count))
+			ui.message("Cleared {count} unpinned items".format(count=unpinned_count))
 		else:
-			ui.message(_("No unpinned items to clear"))
+			ui.message("No unpinned items to clear")
 
 	def on_toggle_hide_unpinned_items(self, event):
 		self._hide_unpinned_items = event.IsChecked()
@@ -712,31 +624,31 @@ class ClipHistoryDialog(wx.Dialog):
 		if idx is not None:
 			""" Actions include their dialog hotkeys for discoverability. """
 			is_pinned = self.manager.items[idx].get("pinned", False)
-			pin_label = _("Unp&in (Alt+i)") if is_pinned else _("P&in (Alt+i)")
+			pin_label = "Unp&in (Alt+i)" if is_pinned else "P&in (Alt+i)"
 			pin_item = menu.Append(wx.ID_ANY, pin_label)
 			if not self._is_filtering():
-				move_up_item = menu.Append(wx.ID_ANY, _("Move &up (Shift+Alt+Up)"))
-				move_down_item = menu.Append(wx.ID_ANY, _("Move down (Shift+Alt+Down)"))
-				move_to_top_item = menu.Append(wx.ID_ANY, _("Move to &top"))
+				move_up_item = menu.Append(wx.ID_ANY, "Move &up (Shift+Alt+Up)")
+				move_down_item = menu.Append(wx.ID_ANY, "Move down (Shift+Alt+Down)")
+				move_to_top_item = menu.Append(wx.ID_ANY, "Move to &top (Alt+t)")
 				self.Bind(wx.EVT_MENU, self.on_move_up, move_up_item)
 				self.Bind(wx.EVT_MENU, self.on_move_down, move_down_item)
 				self.Bind(wx.EVT_MENU, self.on_move_to_top, move_to_top_item)
 				
-			hide_unpinned_item = menu.AppendCheckItem(wx.ID_ANY, _("Hide Unpinned Items"))
+			hide_unpinned_item = menu.AppendCheckItem(wx.ID_ANY, "Hide Unpinned Items")
 			hide_unpinned_item.Check(self._hide_unpinned_items)
-			clear_unpinned_item = menu.Append(wx.ID_ANY, _("Clear Unpinned Items"))
+			clear_unpinned_item = menu.Append(wx.ID_ANY, "Clear Unpinned Items")
 			self.Bind(wx.EVT_MENU, self.on_pin, pin_item)
 			self.Bind(wx.EVT_MENU, self.on_toggle_hide_unpinned_items, hide_unpinned_item)
 			self.Bind(wx.EVT_MENU, self.on_clear_unpinned_items, clear_unpinned_item)
 			menu.AppendSeparator()
 			
-			edit_item = menu.Append(wx.ID_ANY, _("Edit (Alt+e)"))
-			delete_item = menu.Append(wx.ID_ANY, _("Delete (Del)"))
+			edit_item = menu.Append(wx.ID_ANY, "Edit (Alt+e)")
+			delete_item = menu.Append(wx.ID_ANY, "Delete (Del)")
 			self.Bind(wx.EVT_MENU, self.on_edit, edit_item)
 			self.Bind(wx.EVT_MENU, self.on_delete, delete_item)
 			
-			paste_item = menu.Append(wx.ID_ANY, _("Paste (Enter)"))
-			load_item = menu.Append(wx.ID_ANY, _("P&lace on Clipboard (Alt+l)"))
+			paste_item = menu.Append(wx.ID_ANY, "Paste (Enter)")
+			load_item = menu.Append(wx.ID_ANY, "P&lace on Clipboard (Alt+l)")
 			self.Bind(wx.EVT_MENU, self.on_paste, paste_item)
 			self.Bind(wx.EVT_MENU, self.on_load, load_item)
 
@@ -751,6 +663,7 @@ class ClipHistoryDialog(wx.Dialog):
 		list_has_focus = wx.Window.FindFocus() is self.list_ctrl
 		actions = {
 			(0, wx.WXK_ESCAPE): lambda: self.clear_search() if self.search_ctrl.GetValue() else self.Close(),
+			(wx.MOD_ALT, ord("r")): lambda: self.on_reset_increment(event),
 		}
 		if list_has_focus:
 			actions.update({
@@ -760,6 +673,7 @@ class ClipHistoryDialog(wx.Dialog):
 				(wx.MOD_ALT, ord("e")): lambda: self.on_edit(event),
 				(wx.MOD_ALT | wx.MOD_SHIFT, wx.WXK_UP): lambda: self.on_move_up(event),
 				(wx.MOD_ALT | wx.MOD_SHIFT, wx.WXK_DOWN): lambda: self.on_move_down(event),
+				(wx.MOD_ALT, ord("t")): lambda: self.on_move_to_top(event),
 			})
 		action = actions.get((mods, key))
 		if action:

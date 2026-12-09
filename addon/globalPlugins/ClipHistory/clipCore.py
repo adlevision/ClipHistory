@@ -1,6 +1,5 @@
 # clipCore.py
 
-import addonHandler
 import globalPluginHandler
 import wx
 import gui
@@ -20,12 +19,12 @@ import speech
 import textInfos
 from controlTypes import State
 
-addonHandler.initTranslation()
 from . import clipboard_utils
 from .clip import ClipHistoryManager, ClipHistoryDialog, format_item_display_text
 log = logging.getLogger(__name__)
 
 WM_CLIPBOARDUPDATE = 0x031D
+INCREMENTAL_DOUBLE_TAP_MS = 275
 
 WNDPROC = ctypes.WINFUNCTYPE(
 	ctypes.c_int,
@@ -60,9 +59,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self.dialog = None
 			self._clipboard_listener_disabled = False
 			self._disable_timer = None
+			self._incremental_tap_timer = None
 			self._last_clipboard_process_time = 0
 			self._clipboard_throttle_ms = 50
-			self._incremental_load_index = 0
+			self._incremental_load_index = -1
 
 			self._setup_api_types()
 
@@ -70,11 +70,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._wndclass = None
 			self._wndproc_callback = None
 			self._setup_clipboard_listener()
-
-			self._tap_count = 0
-			self._last_tap_time = 0
-			self._tap_timer = None
-			self._tap_threshold = 0.5
 
 			log.info("ClipHistory plugin initialized")
 		except Exception as e:
@@ -236,19 +231,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				)
 		)
 
-	def _release_modifier_keys(self):
-		"""Release held modifier keys in case the target window mixes the trigger gesture with ctrl+v. This was necessary in Notepad++ when the incremental clipboard gesture was customized to include modifiers other than Win."""
-		user32 = ctypes.windll.user32
-		KEYEVENTF_KEYUP = 0x0002
-		for key in (0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5):
-			user32.keybd_event(key, 0, KEYEVENTF_KEYUP, 0)
-		log.debug("Released Shift, Ctrl, and Alt modifier keys before paste")
-
 	def paste_current_clipboard(self, feedback_text=None):
 		"""Paste the clipboard, plus incremental clipboard announcement if appropriate """
 		if self.isEditable():
 			speech.cancelSpeech()
-			self._release_modifier_keys()
 			try:
 				keyboardHandler.KeyboardInputGesture.fromName("control+v").send()
 				log.debug("Ctrl+V sent via KeyboardInputGesture")
@@ -283,21 +269,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if not valid_items:
 				log.warning("Clipboard history manager contains no loadable text items")
 				return None
-			return valid_items[index % len(valid_items)], len(valid_items)
+			if index < 0 or index >= len(valid_items):
+				return None
+			return valid_items[index]
 		except Exception as e:
 			log.warning("Could not read clipboard history from manager: %s", e, exc_info=True)
 			return None
 
-	def _load_incremental_item(self):
+	def load_incremental_item(self, direction):
 		try:
-			result = self._read_history_item(self._incremental_load_index)
+			target_index = self._incremental_load_index + direction
+			result = self._read_history_item(target_index)
 			if result is None:
-				log.warning("Incremental clipboard load stopped: no readable history item at index %d", self._incremental_load_index)
-				self.play_sound("Error.wav")
+				log.info("Incremental clipboard load reached boundary at index %d", target_index)
+				self.play_sound("bump.wav")
 				return
-			item, item_count = result
-			current_index = self._incremental_load_index % item_count
-			wrapped = current_index == item_count - 1
+			item = result
 			text = item["text"]
 			display_text = format_item_display_text(item)
 			if not clipboard_utils.set_clipboard_data(text, item.get("html")):
@@ -306,25 +293,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 			self.suppress_clipboard_next()
 			self.last_clipboard_text = text
-			self._incremental_load_index = (current_index + 1) % item_count
-			# log.info("Loaded clipboard history item %d of %d incrementally", current_index + 1, item_count)
-			if self.manager.incremental_action == "paste":
-				feedback_text = display_text
-				if wrapped:
-					feedback_text = _("Wrapped to top") + " " + feedback_text
-				self.paste_current_clipboard(feedback_text=feedback_text)
-			else:
-				message = _("Ready") + " " + display_text
-				if wrapped:
-					message = _("Wrapped to top") + " " + message
-				ui.message(message)
+			self._incremental_load_index = target_index
+
+			self.play_sound("loaded.wav")
+			ui.message(display_text)
 		except Exception:
 			log.exception("Unexpected error during incremental clipboard")
 			self.play_sound("Error.wav")
 
 	def _reset_incremental_clipboard(self):
-		self._incremental_load_index = 0
-		ui.message(_("Incremental clipboard reset"))
+		self._incremental_load_index = -1
+		ui.message("Incremental clipboard reset")
 
 	def suppress_clipboard_next(self):
 		if self._disable_timer and self._disable_timer.IsRunning():
@@ -342,13 +321,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if self._disable_timer and self._disable_timer.IsRunning():
 			self._disable_timer.Stop()
 		self._disable_timer = None
-
-		# Cancel the multi-tap gesture timer. Without this, a windows+v tap
-		# pending at the moment of a reload would fire _execute_tap_action
-		# against a dead instance.
-		if self._tap_timer and self._tap_timer.IsRunning():
-			self._tap_timer.Stop()
-		self._tap_timer = None
+		if self._incremental_tap_timer and self._incremental_tap_timer.IsRunning():
+			self._incremental_tap_timer.Stop()
+		self._incremental_tap_timer = None
 
 		if self._hwnd:
 			ctypes.windll.user32.RemoveClipboardFormatListener(self._hwnd)
@@ -368,21 +343,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			# losing the most recent clipboard entry.
 			self.manager.save(immediate=True)
 		log.info("ClipHistory plugin terminated")
-
-	def _execute_tap_action(self):
-		log.debug(f"_execute_tap_action called with count: {self._tap_count}")
-		try:
-			if self._tap_count == 1:
-				self.show_dialog()
-			elif self._tap_count == 2:
-				self._load_incremental_item()
-			elif self._tap_count >= 3:
-				self._reset_incremental_clipboard()
-		except Exception as e:
-			log.error(f"Error in tap action: {e}")
-		finally:
-			self._tap_count = 0
-			self._tap_timer = None
 
 	def event_gainFocus(self, obj, nextHandler):
 		# When the ClipHistory context menu opens, NVDA announces "Context menu"
@@ -412,21 +372,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _resetMenuPrimed(self):
 		self._menuPrimed = False
 
-	@scriptHandler.script(gesture="kb:windows+v", description=_("Single press opens history dialog; double-tap performs incremental clipboard action; triple-tap resets incremental clipboard to top"))
+	@scriptHandler.script(gesture="kb:nvda+h", description="Opens the clipboard history dialog")
 	def script_openClipHistory(self, gesture):
-		current_time = time.time()
-		if current_time - self._last_tap_time > self._tap_threshold:
-			self._tap_count = 0
-			if self._tap_timer and self._tap_timer.IsRunning():
-				self._tap_timer.Stop()
+		self.show_dialog()
 
-		self._tap_count += 1
-		self._last_tap_time = current_time
+	def _perform_incremental_next(self):
+		self._incremental_tap_timer = None
+		self.load_incremental_item(1)
 
-		if self._tap_timer and self._tap_timer.IsRunning():
-			self._tap_timer.Stop()
-
-		self._tap_timer = core.callLater(int(self._tap_threshold * 1000), self._execute_tap_action)
+	@scriptHandler.script(gesture="kb:shift+control+v", description="Single tap places the next history entry on the clipboard; double-tap loads the prior entry")
+	def script_incrementalClipboard(self, gesture):
+		if self._incremental_tap_timer and self._incremental_tap_timer.IsRunning():
+			self._incremental_tap_timer.Stop()
+			self._incremental_tap_timer = None
+			self.load_incremental_item(-1)
+			return
+		self._incremental_tap_timer = core.callLater(
+			INCREMENTAL_DOUBLE_TAP_MS,
+			self._perform_incremental_next,
+		)
 
 	def show_dialog(self):
 		if self.dialog and self.dialog.IsShown():
@@ -438,4 +402,3 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self.dialog.CentreOnScreen()
 		self.dialog.Raise()
 		gui.mainFrame.postPopup()
-		log.info("Dialog shown")

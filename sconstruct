@@ -19,7 +19,7 @@ from SCons.Script import EnsurePythonVersion, Variables, BoolVariable, Environme
 # Imports for type hints
 from SCons.Node import FS
 
-# Add-on localization exchange facility and the template requires Python 3.10.
+# The build requires Python 3.10.
 # For best practice, use Python 3.11 or later to align with NVDA development.
 EnsurePythonVersion(3, 10)
 
@@ -46,7 +46,6 @@ def expandGlobs(patterns: Iterable[str], rootdir: Path = Path(".")) -> list[FS.E
 
 
 addonDir: Final = Path("addon/")
-localeDir: Final = addonDir / "locale"
 docsDir: Final = addonDir / "doc"
 
 
@@ -56,7 +55,7 @@ vars.Add("versionNumber", "Version number of the form major.minor.patch", "0.0.0
 vars.Add(BoolVariable("dev", "Whether this is a daily development version", False))
 vars.Add("channel", "Update channel for this build", buildVars.addon_info["addon_updateChannel"])
 
-env = Environment(variables=vars, ENV=os.environ, tools=["gettexttool", "NVDATool"])
+env = Environment(variables=vars, ENV=os.environ, tools=["NVDATool"])
 env.Append(
 	addon_info=buildVars.addon_info,
 	brailleTables=buildVars.brailleTables,
@@ -83,22 +82,6 @@ env.Append(**env["addon_info"])
 addonFile = env.File("${addon_name}-${addon_version}.nvda-addon")
 addon = env.NVDAAddon(addonFile, env.Dir(addonDir), excludePatterns=buildVars.excludedFiles)
 
-langDirs: list[FS.Dir] = [env.Dir(d) for d in env.Glob(localeDir/"*/") if d.isdir()]
-
-# Allow all NVDA's gettext po files to be compiled in source/locale, and manifest files to be generated
-moByLang: dict[str, FS.File] = {}
-for dir in langDirs:
-	poFile = dir.File(os.path.join("LC_MESSAGES", "nvda.po"))
-	moTarget = env.gettextMoFile(poFile)
-	moFile = env.File(moTarget[0])
-	moByLang[dir.name] = moFile
-	env.Depends(moTarget, poFile)
-	translatedManifest = env.NVDATranslatedManifest(
-		dir.File("manifest.ini"), [moFile, "manifest-translated.ini.tpl"]
-	)
-	env.Depends(translatedManifest, ["buildVars.py"])
-	env.Depends(addon, [translatedManifest, moTarget])
-
 pythonFiles = expandGlobs(buildVars.pythonSources)
 for file in pythonFiles:
 	env.Depends(addon, file)
@@ -111,35 +94,14 @@ if (cssFile := Path("style.css")).is_file():
 	env.Depends(addon, cssTarget)
 
 if (readmeFile := Path("readme.md")).is_file():
-	readmePath = docsDir / buildVars.baseLanguage / readmeFile
+	readmePath = docsDir / "en" / readmeFile
 	readmeTarget = env.Command(str(readmePath), str(readmeFile), Copy("$TARGET", "$SOURCE"))
 	env.Depends(addon, readmeTarget)
 
-for mdFile in env.Glob(docsDir/"*/*.md"):
-	# the title of the html file is translated based on the contents of something in the moFile for a language.
-	# Thus, we find the moFile for this language and depend on it if it exists.
-	lang = mdFile.dir.name
-	moFile = moByLang.get(lang)
-	htmlFile = env.md2html(mdFile, moFile=moFile, mdExtensions=buildVars.markdownExtensions)
+for mdFile in env.Glob(docsDir/"en/*.md"):
+	htmlFile = env.md2html(mdFile, mdExtensions=buildVars.markdownExtensions)
 	env.Depends(htmlFile, mdFile)
-	if moFile:
-		env.Depends(htmlFile, moFile)
 	env.Depends(addon, htmlFile)
-
-# Pot target
-i18nFiles = expandGlobs(buildVars.i18nSources)
-gettextvars: dict[str, str] = {
-	"gettext_package_bugs_address": "nvda-translations@groups.io",
-	"gettext_package_name": buildVars.addon_info["addon_name"],
-	"gettext_package_version": buildVars.addon_info["addon_version"],
-}
-
-pot = env.gettextPotFile("${addon_name}.pot", i18nFiles, **gettextvars)
-env.Alias("pot", pot)
-env.Depends(pot, i18nFiles)
-mergePot = env.gettextMergePotFile("${addon_name}-merge.pot", i18nFiles, **gettextvars)
-env.Alias("mergePot", mergePot)
-env.Depends(mergePot, i18nFiles)
 
 # Generate Manifest path
 manifest = env.NVDAManifest(env.File(addonDir/"manifest.ini"), "manifest.ini.tpl")
@@ -148,4 +110,4 @@ env.Depends(manifest, "buildVars.py")
 
 env.Depends(addon, manifest)
 env.Default(addon)
-env.Clean(addon, [".sconsign.dblite", "addon/doc/" + buildVars.baseLanguage + "/"])
+env.Clean(addon, [".sconsign.dblite", "addon/doc/en/"])
